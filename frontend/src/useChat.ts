@@ -5,6 +5,27 @@ export type Msg = { id: number; from: "me" | "them" | "system"; text: string };
 export type Profile = { name: string; age: number | ""; gender: string; purpose: string };
 export type Partner = { name: string; age: number; gender: string; purpose: string };
 export type Conn = "connecting" | "online" | "offline" | "denied";
+export type Transport = "websocket" | "backup";
+
+// Backup transport for networks/PCs that block WebSockets: Server-Sent Events down, HTTP POST up.
+// Exposes the small part of the WebSocket API that useChat uses.
+class SseSocket {
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  private es: EventSource;
+  constructor(private query: string) {
+    this.es = new EventSource(`/api/stream?${query}`);
+    this.es.onopen = () => { if (this.readyState === 0) { this.readyState = 1; this.onopen?.(); } };
+    this.es.onmessage = (e) => this.onmessage?.({ data: e.data });
+    this.es.onerror = () => { if (this.readyState !== 3) { this.readyState = 3; this.es.close(); this.onclose?.({ code: 1006 }); } };
+  }
+  send(data: string) {
+    fetch(`/api/send?${this.query}`, { method: "POST", body: data, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+  }
+  close() { this.readyState = 3; this.es.close(); }
+}
 
 function token(): string {
   let t = localStorage.getItem("ds_token");
@@ -14,6 +35,7 @@ function token(): string {
   }
   return t;
 }
+const query = (code: string) => `token=${token()}${code ? `&code=${encodeURIComponent(code)}` : ""}`;
 const wsUrl = (code: string) => {
   const base = (import.meta as any).env.VITE_WS_URL || `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   return `${base}?token=${token()}${code ? `&code=${encodeURIComponent(code)}` : ""}`;
@@ -29,7 +51,10 @@ export function useChat(code: string | null) {
   const [shared, setShared] = useState<string[]>([]);
   const [partner, setPartner] = useState<Partner | null>(null);
   const [formError, setFormError] = useState("");
-  const ws = useRef<WebSocket | null>(null);
+  const [transport, setTransport] = useState<Transport>("websocket");
+  const ws = useRef<WebSocket | SseSocket | null>(null);
+  const wsFails = useRef(0); // consecutive WebSocket attempts that never opened
+  const useBackup = useRef(false);
   const id = useRef(0);
   const retry = useRef(0);
   const closed = useRef(false);
@@ -42,18 +67,29 @@ export function useChat(code: string | null) {
   const connect = useCallback(() => {
     if (closed.current || code === null) return;
     setConn("connecting");
-    const w = new WebSocket(wsUrl(code));
+    const w: any = useBackup.current ? new SseSocket(query(code)) : new WebSocket(wsUrl(code));
     ws.current = w;
-    w.onopen = () => { retry.current = 0; setConn("online"); };
-    w.onclose = (ev) => {
+    let opened = false;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    if (!useBackup.current) {
+      // a WebSocket that is blocked often hangs instead of failing: give it 4 seconds
+      giveUp = setTimeout(() => { if (!opened && ws.current === w) w.close(); }, 4000);
+    }
+    w.onopen = () => { opened = true; clearTimeout(giveUp); retry.current = 0; wsFails.current = 0; setTransport(useBackup.current ? "backup" : "websocket"); setConn("online"); };
+    w.onclose = (ev: { code: number }) => {
+      clearTimeout(giveUp);
       if (ws.current !== w) return; // stale socket from a previous effect run
+      if (!opened && !useBackup.current && ev.code !== 4401 && ++wsFails.current >= 1) {
+        useBackup.current = true; setTransport("backup"); retry.current = 0; // switch to the backup connection
+        setTimeout(connect, 0); return;
+      }
       if (ev.code === 4401) { closed.current = true; setConn("denied"); return; }
       setConn("offline");
       if (closed.current) return;
       const d = Math.min(8000, 500 * 2 ** retry.current++);
       setTimeout(connect, d);
     };
-    w.onmessage = (e) => {
+    w.onmessage = (e: { data: string }) => {
       const m = JSON.parse(e.data);
       switch (m.type) {
         case "online": setOnline(m.count); break;
@@ -95,7 +131,7 @@ export function useChat(code: string | null) {
 
   const send = (o: object) => ws.current?.readyState === 1 && ws.current.send(JSON.stringify(o));
   return {
-    phase, conn, msgs, partnerTyping, online, notice, shared, partner, formError,
+    phase, conn, transport, msgs, partnerTyping, online, notice, shared, partner, formError,
     start: (profile: Profile, topics: string[], lang = "") => { setFormError(""); setMsgs([]); setNotice(""); send({ type: "start", accepted: true, profile, topics, lang }); },
     cancel: () => send({ type: "cancel" }),
     stop: () => { send({ type: "stop" }); setNotice(""); },

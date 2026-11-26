@@ -252,7 +252,9 @@ class Engine:
         if a.lang and b.lang and a.lang != b.lang:
             return False
         if t - a.recent.get(b.sid, 0) < config.REMATCH_COOLDOWN_S or t - b.recent.get(a.sid, 0) < config.REMATCH_COOLDOWN_S:
-            return False
+            # no instant rematch, but if nobody else shows up the pair may meet again after a short wait
+            if min(now - a.queued_at, now - b.queued_at) < config.REMATCH_FALLBACK_S:
+                return False
         if a.topics and b.topics and not (a.topics & b.topics):
             # topics are a preference: fall back to anyone after TOPIC_FALLBACK_S
             if min(now - a.queued_at, now - b.queued_at) < config.TOPIC_FALLBACK_S:

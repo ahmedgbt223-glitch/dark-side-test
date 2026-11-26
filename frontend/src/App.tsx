@@ -26,7 +26,7 @@ export default function App() {
   return (
     <div className="h-full flex flex-col" style={{ height: "100dvh" }}>
       <Header online={c.online} />
-      <ConnectionStatus conn={c.conn} />
+      <ConnectionStatus conn={c.conn} transport={c.transport} />
       {c.phase === "idle" && <LandingPage onStart={begin} disabled={c.conn !== "online"} notice={c.notice} formError={c.formError} />}
       {c.phase === "searching" && <MatchmakingScreen onCancel={c.cancel} notice={c.notice} />}
       {c.phase === "chatting" && (

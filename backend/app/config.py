@@ -20,6 +20,7 @@ SERVER_SALT = os.getenv("SERVER_SALT", "") or os.urandom(16).hex()
 # Temporary restriction after repeated moderation strikes
 STRIKE_LIMIT = int(os.getenv("STRIKE_LIMIT", "3"))
 RESTRICT_S = int(os.getenv("RESTRICT_S", "300"))
+REMATCH_FALLBACK_S = float(os.getenv("REMATCH_FALLBACK_S", "6"))
 REMATCH_COOLDOWN_S = float(os.getenv("REMATCH_COOLDOWN_S", "30"))
 CONNECT_BURST = int(os.getenv("CONNECT_BURST", "20"))  # new connections per minute per IP
 ACCESS_CODE = os.getenv("ACCESS_CODE", "")  # if set, the WebSocket requires ?code=<ACCESS_CODE> (private test mode)
